@@ -121,7 +121,7 @@ export class PhpcodeAgentService extends Disposable {
 	}
 
 	private restoreModels(legacy: PhpcodeProviderModel[] | undefined, catalogs: Partial<Record<PhpcodeProviderId, PhpcodeProviderModel[]>> | undefined): void {
-		for (const id of ['bothub', 'polza'] as const) {
+		for (const { id } of Object.values(PHPCODE_PROVIDERS)) {
 			const models = catalogs?.[id] || (id === 'bothub' ? legacy : undefined);
 			if (Array.isArray(models)) { this.providerModels[id] = models.filter(model => model && typeof model.id === 'string' && (!model.contextWindow || Number.isSafeInteger(model.contextWindow))); }
 		}
@@ -480,7 +480,9 @@ export class PhpcodeAgentService extends Disposable {
 		session.requestCount = (session.requestCount || 0) + 1;
 		try {
 			if (signal.aborted) { return; }
-			await this.provider.start(requestId, key, JSON.stringify({ ...buildProviderRequest(request, session.cache || 'auto'), ...(request.tools.length ? {} : { tools: undefined }) }), savedProviderId(session.providerId));
+			const providerId = savedProviderId(session.providerId);
+			const cache = PHPCODE_PROVIDERS[providerId].claudeCacheBreakpoints ? session.cache || 'auto' : 'off';
+			await this.provider.start(requestId, key, JSON.stringify({ ...buildProviderRequest(request, cache), ...(request.tools.length ? {} : { tools: undefined }) }), providerId);
 			while (!ended || queue.length) {
 				if (signal.aborted) { return; }
 				if (!queue.length) { await new Promise<void>(resolve => { wake = resolve; }); wake = undefined; continue; }

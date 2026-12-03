@@ -49,18 +49,23 @@ const checks = [];
   globalThis.fetch = async (input, init) => {
    const url = String(input);
    const isPolza=url.startsWith('https://polza.ai/api/v1/');
-   if (!isPolza && !url.startsWith('https://openai.bothub.chat/v1/')) { throw new Error('Unexpected network request in agent test'); }
+   const isKosareva=url.startsWith('https://api.kosareva.cloud/v1/');
+   if (!isPolza && !isKosareva && !url.startsWith('https://openai.bothub.chat/v1/')) { throw new Error('Unexpected network request in agent test'); }
    if (new URL(url).pathname.endsWith('/models') && isPolza) {
     if(new Headers(init.headers).has('Authorization')) { throw new Error('Public Polza catalog received a credential'); }
     if(globalThis.__phpcodeTest.delayPolzaCatalog) { globalThis.__phpcodeTest.polzaCatalogPending=true; await new Promise(resolve=>setTimeout(resolve,600)); globalThis.__phpcodeTest.polzaCatalogPending=false; }
     return new Response(JSON.stringify({data:[{id:'anthropic/claude-polza-test',context_length:200000}]}),{status:200});
    }
+   if (url.endsWith('/models') && isKosareva) {
+    if(new Headers(init.headers).get('Authorization')!=='Bearer phpcode-kosareva-test-key') { throw new Error('Wrong Kosareva catalog credential'); }
+    return Response.json({data:[{id:'claude-kosareva-test',mode:'chat',max_input_tokens:200000},{id:'kosareva-video-test',endpoint:'/v1/videos'}]});
+   }
    if (url.endsWith('/models')) { return new Response(JSON.stringify({ data: [{ id:'phpcode-test',context_length:128000 }, { id:'claude-phpcode-test',context_window:1000000 }] }), { status:200 }); }
    if(data.providerSmoke) {
-    const expected=isPolza?'Bearer phpcode-polza-test-key':'Bearer phpcode-fake-test-key';
+    const expected=isKosareva?'Bearer phpcode-kosareva-test-key':isPolza?'Bearer phpcode-polza-test-key':'Bearer phpcode-fake-test-key';
     if(new Headers(init.headers).get('Authorization')!==expected){throw new Error('Wrong provider credential');}
     globalThis.__phpcodeTest.polzaRequests=(globalThis.__phpcodeTest.polzaRequests||0)+(isPolza?1:0);
-    globalThis.__phpcodeTest.bothubRequests=(globalThis.__phpcodeTest.bothubRequests||0)+(isPolza?0:1);
+    globalThis.__phpcodeTest.bothubRequests=(globalThis.__phpcodeTest.bothubRequests||0)+(isPolza || isKosareva?0:1);
    }
    const request = JSON.parse(init.body);
    const systemContent=request.messages[0]?.content; const systemText=Array.isArray(systemContent)?systemContent.map(part=>part.text).join(''):systemContent||'';
@@ -106,8 +111,11 @@ const checks = [];
    } else if(!summarizing && lastUser.includes('POLZA_SUBAGENT_TEST')) {
     chunks=toolMessages.length?[text('Субагент polza.ai завершён.','stop')]:[call('run_subagent',{description:'Исследование polza.ai',prompt:'POLZA_CHILD_TEST',subagent_type:'explore'},'polza-child')];
    } else if(!summarizing && lastUser.includes('PROVIDER_BOTHUB_TEST')) {
-    if(isPolza){throw new Error('BotHub request routed to Polza');}
+    if(isPolza || isKosareva){throw new Error('BotHub request routed elsewhere');}
     chunks=[text('Ответ BotHub: ключ сохранён отдельно.','stop')];
+   } else if(!summarizing && lastUser.includes('KOSAREVA_CHAT_TEST')) {
+    if(!isKosareva || request.model!=='claude-kosareva-test' || request.messages.some(message=>Array.isArray(message.content) && message.content.some(part=>part.cache_control))) { throw new Error('Invalid Kosareva chat request'); }
+    chunks=toolMessages.length?[text('Ответ kosareva.cloud: файл прочитан.','stop')]:[call('read_file',{path:'greet.php'},'kosareva-read')];
    } else if (!summarizing && lastUser.includes('Параллельные субагенты')) {
     await new Promise(resolve=>setTimeout(resolve,1000));
     chunks=toolMessages.length?[text('Субагенты завершили исследование.','stop')]:[{choices:[{delta:{tool_calls:[{index:0,id:'child-a',type:'function',function:{name:'run_subagent',arguments:JSON.stringify({description:'Исследование A',prompt:'CHILD_A',subagent_type:'explore'})}},{index:1,id:'child-b',type:'function',function:{name:'run_subagent',arguments:JSON.stringify({description:'Исследование B',prompt:'CHILD_B',subagent_type:'explore'})}}]},finish_reason:'tool_calls'}]}];
@@ -290,7 +298,8 @@ const checks = [];
  }
  if(process.env.PHPCODE_PROVIDER_SMOKE==='1') {
   const select=panel.locator('.phpcode-agent-provider');
-  const chooseProvider=async id=>{await select.selectOption(id);await panel.getByRole('button',{name:id==='polza'?'polza.ai':'BotHub',exact:true}).waitFor();};
+  const providerNames={bothub:'BotHub',polza:'polza.ai',kosareva:'kosareva.cloud'};
+  const chooseProvider=async id=>{await select.selectOption(id);await panel.getByRole('button',{name:providerNames[id],exact:true}).waitFor();};
   await panel.getByRole('button',{name:'BotHub',exact:true}).click();
   await chooseProvider('polza');
   assert.equal(await panel.locator('input[type=password]').inputValue(),'');
@@ -346,16 +355,35 @@ const checks = [];
   await panel.locator('.assistant').filter({hasText:'Ответ BotHub: ключ сохранён отдельно.'}).nth(1).waitFor({timeout:30000});
   await panel.locator('.phpcode-agent-status[data-state=completed]').waitFor();
   checks.push('deleting the Polza key prevents requests without falling back to BotHub and leaves its key intact');
-  await chooseProvider('polza');
+  await chooseProvider('kosareva');
+  assert.equal(await panel.locator('.phpcode-agent-cache').isVisible(),false);
+  await panel.getByLabel('API-ключ kosareva.cloud',{exact:true}).fill('phpcode-kosareva-test-key');
+  await panel.getByRole('button',{name:'Сохранить ключ',exact:true}).click();
+  await panel.locator('.phpcode-agent-settings').waitFor({state:'hidden'});
+  await panel.locator('.model-picker').click();
+  assert.equal(await page.getByRole('option',{name:/^kosareva-video-test/}).count(),0);
+  await page.getByRole('option',{name:/^claude-kosareva-test.*200k/}).click();
+  await prompt.fill('KOSAREVA_CHAT_TEST'); await prompt.press('Enter');
+  await panel.locator('.assistant').filter({hasText:'Ответ kosareva.cloud: файл прочитан.'}).waitFor({timeout:30000});
+  await panel.locator('.phpcode-agent-status[data-state=completed]').waitFor();
+  checks.push('Kosareva uses its own key for chat and catalog, filters other endpoints, and streams file tool calls');
   await page.screenshot({path:path.join(fixture,'providers.png')});
   await application.close(); application=await _electron.launch(launchOptions);
+  await application.evaluate(()=>{globalThis.fetch=async()=>{throw new Error('Unexpected request after restart');};});
   const reopened=await application.firstWindow(); await reopened.locator('.monaco-workbench').waitFor({timeout:60000});
   await reopened.keyboard.press('Meta+Shift+p'); await reopened.locator('.quick-input-widget input').first().fill('>phpcode: Открыть Агента');
   await reopened.locator('.quick-input-list .monaco-list-row').filter({hasText:'phpcode: Открыть Агента'}).first().click();
   const restored=reopened.locator('.phpcode-agent');
+  await restored.getByRole('button',{name:'kosareva.cloud',exact:true}).waitFor();
+  assert.equal(await restored.locator('.model-picker').innerText(),'claude-kosareva-test');
+  await restored.locator('.model-picker').click();
+  await reopened.getByRole('option',{name:/^claude-kosareva-test.*200k/}).waitFor();
+  await reopened.keyboard.press('Escape');
+  await restored.getByRole('button',{name:'kosareva.cloud',exact:true}).click();
+  await restored.locator('.phpcode-agent-provider').selectOption('polza');
   await restored.getByRole('button',{name:'polza.ai',exact:true}).waitFor();
   assert.equal(await restored.locator('.model-picker').innerText(),'anthropic/claude-polza-test');
-  checks.push('provider and per-provider model selection survive restart');
+  checks.push('provider, cached catalog and per-provider model selection survive restart');
   await application.close(); application=undefined;
   console.log(JSON.stringify({ok:true,checks,fixture,liveProviderTest:false},null,2)); return;
  }

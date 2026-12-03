@@ -56,6 +56,8 @@ export class PhpcodeAgentView extends ViewPane {
 	private providerSelect!: HTMLSelectElement;
 	private providerHeading!: HTMLElement;
 	private providerHelp!: HTMLElement;
+	private cacheLabel!: HTMLElement;
+	private cacheHelp!: HTMLElement;
 	private renderedConnection = '';
 	private history!: HTMLElement;
 	private showHistory = false;
@@ -137,11 +139,11 @@ export class PhpcodeAgentView extends ViewPane {
 			if (this.agent.providerId === providerId && this.agent.activeId === sessionId) { this.keyInput.value = ''; this.settings.hidden = true; }
 			this.notifications.info(localize('phpcode.providerKeySaved', 'Ключ {0} сохранён. Выберите модель.', PHPCODE_PROVIDERS[providerId].name));
 		}, this._store, 'save-key');
-		const cacheLabel = dom.append(this.settings, $('label.phpcode-agent-cache'));
-		this.cache = dom.append(cacheLabel, $('input', { type: 'checkbox', 'aria-label': localize('phpcode.cache', 'Кеш Claude (5 минут)') })) as HTMLInputElement;
-		dom.append(cacheLabel, $('span', undefined, localize('phpcode.cache', 'Кеш Claude (5 минут)')));
+		this.cacheLabel = dom.append(this.settings, $('label.phpcode-agent-cache'));
+		this.cache = dom.append(this.cacheLabel, $('input', { type: 'checkbox', 'aria-label': localize('phpcode.cache', 'Кеш Claude (5 минут)') })) as HTMLInputElement;
+		dom.append(this.cacheLabel, $('span', undefined, localize('phpcode.cache', 'Кеш Claude (5 минут)')));
 		this._register(dom.addDisposableListener(this.cache, 'change', () => { this.agent.active.cache = this.cache.checked ? 'auto' : 'off'; this.agent.update(); }));
-		dom.append(this.settings, $('p', undefined, localize('phpcode.cacheHelp', 'Запись кеша может оплачиваться отдельно. Автоматический кеш других моделей работает на стороне провайдера; экономия зависит от повторных запросов.')));
+		this.cacheHelp = dom.append(this.settings, $('p', undefined, localize('phpcode.cacheHelp', 'Запись кеша может оплачиваться отдельно. Автоматический кеш других моделей работает на стороне провайдера; экономия зависит от повторных запросов.')));
 		this.button(this.settings, localize('phpcode.refreshModels', 'Обновить модели'), async () => { await this.agent.loadModels(); }, this._store);
 		this.button(this.settings, localize('phpcode.removeKey', 'Удалить ключ'), async () => { await this.agent.setKey(''); this.keyInput.value = ''; }, this._store);
 		this.transcript = dom.append(this.rootElement, $('.phpcode-agent-transcript', { role: 'log', 'aria-label': localize('phpcode.transcript', 'Переписка с агентом'), 'aria-live': 'off' }));
@@ -261,6 +263,7 @@ export class PhpcodeAgentView extends ViewPane {
 		this.indexButton.textContent = localize('phpcode.indexStatus', 'Индекс: {0} · {1} файлов', phase, index.files);
 		this.indexButton.dataset.phase = index.phase; this.indexButton.setAttribute('aria-label', this.indexButton.textContent);
 		this.indexInfo.textContent = index.message || localize('phpcode.indexScope', 'Файлов: {0}. Фрагментов: {1}.', index.files, index.chunks || 0);
+		this.cacheLabel.hidden = this.cacheHelp.hidden = !PHPCODE_PROVIDERS[providerId].claudeCacheBreakpoints;
 		this.cache.checked = session.cache !== 'off'; this.cache.disabled = session.status === 'running';
 		const followBottom = this.transcript.scrollHeight - this.transcript.scrollTop - this.transcript.clientHeight < 100;
 		dom.clearNode(this.tabs);

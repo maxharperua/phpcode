@@ -177,6 +177,30 @@ suite('phpcode native provider', () => {
 		assert.equal((await service.models('', 'polza')).length, 1);
 	});
 
+	test('uses the Kosareva credential for both the catalog and the completion stream', async () => {
+		const observed: { url: string; authorization: string | null; redirect: RequestRedirect | undefined }[] = [];
+		const service = store.add(new PhpcodeProviderMainService(async (url, options) => {
+			observed.push({ url: String(url), authorization: new Headers(options?.headers).get('Authorization'), redirect: options?.redirect });
+			return options?.method === 'POST'
+				? new Response('data: [DONE]\n\n')
+				: Response.json({ data: [
+					{ id: 'claude-test', mode: 'chat', max_input_tokens: 1000000 },
+					{ id: 'gpt-test', max_input_tokens: 128000 },
+					{ id: 'embedding-test', mode: 'embedding', max_input_tokens: 8192 },
+					{ id: 'video-test', endpoint: '/v1/videos' },
+				] });
+		}));
+		await assert.rejects(service.models('', 'kosareva'), { message: 'authentication' });
+		assert.deepStrictEqual(await service.models(key, 'kosareva'), [{ id: 'claude-test', contextWindow: 1000000 }, { id: 'gpt-test', contextWindow: 128000 }]);
+		const completed = collectStream(service, 'kosareva', store);
+		await service.start('kosareva', key, '{}', 'kosareva');
+		assert.equal((await completed).at(-1)?.kind, 'end');
+		assert.deepStrictEqual(observed, [
+			{ url: 'https://api.kosareva.cloud/v1/models', authorization: `Bearer ${key}`, redirect: 'error' },
+			{ url: 'https://api.kosareva.cloud/v1/chat/completions', authorization: `Bearer ${key}`, redirect: 'error' }
+		]);
+	});
+
 	test('rejects unknown provider identifiers at both native and IPC boundaries without fetching', async () => {
 		let calls = 0;
 		const service = store.add(new PhpcodeProviderMainService(async () => { calls++; return new Response(''); }));

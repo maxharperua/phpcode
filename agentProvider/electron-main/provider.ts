@@ -149,9 +149,24 @@ export class PhpcodeProviderMainService extends Disposable implements IPhpcodePr
 			const models = new Map<string, PhpcodeProviderModel>();
 			for (const item of value.data) {
 				if (item && typeof item === 'object') {
-					const candidate = item as { readonly id?: unknown; context_length?: number; context_window?: number; max_context_length?: number; max_model_len?: number; top_provider?: { context_length?: number } };
+					const candidate = item as {
+						readonly id?: unknown;
+						readonly context_length?: number;
+						readonly context_window?: number;
+						readonly max_context_length?: number;
+						readonly max_model_len?: number;
+						readonly top_provider?: { context_length?: number };
+						readonly mode?: string;
+						readonly endpoint?: string;
+						readonly max_input_tokens?: number;
+					};
+					if (providerId === 'kosareva' && ((candidate.mode && candidate.mode !== 'chat') || (candidate.endpoint && candidate.endpoint !== '/v1/chat/completions'))) {
+						continue;
+					}
 					if (typeof candidate.id === 'string' && candidate.id.trim() && candidate.id.length <= 256) {
-						const windows = [candidate.context_length, candidate.context_window, candidate.max_context_length, candidate.max_model_len, candidate.top_provider?.context_length].filter((value): value is number => Number.isSafeInteger(value) && value! >= 8000 && value! <= 10_000_000);
+						const windows = [candidate.context_length, candidate.context_window, candidate.max_context_length, candidate.max_model_len, candidate.top_provider?.context_length,
+							providerId === 'kosareva' ? candidate.max_input_tokens : undefined
+						].filter((value): value is number => Number.isSafeInteger(value) && value! >= 8000 && value! <= 10_000_000);
 						const contextWindow = windows.length ? Math.min(...windows) : models.get(candidate.id)?.contextWindow;
 						models.set(candidate.id, { id: candidate.id, ...(contextWindow ? { contextWindow } : {}) });
 					}
